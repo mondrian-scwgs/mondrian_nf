@@ -20,7 +20,7 @@ process GROUP_WELLS {
 
     stub:
     """
-    # A stub lane_check from upstream may hold no ok lane; give Wire one group then.
+    # A stub lane_check from upstream may hold no ok lane; make one group then.
     group_wells.py --lane-check ${lane_check} --reads-per-group ${reads_per_group} --out ${sample_id}_groups.tsv \\
         || printf 'well\\treads\\tgroup\\tgroup_reads\\nstub\\t2\\t0000\\t2\\n' > ${sample_id}_groups.tsv
     """

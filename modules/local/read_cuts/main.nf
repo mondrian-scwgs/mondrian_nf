@@ -15,9 +15,4 @@ process READ_CUTS {
     """
     read_cuts.py --adapter-list ${adapter_list} --sample-reads 100000 --out ${sample_id}_cuts.tsv *_fastqc_data.txt
     """
-
-    stub:
-    """
-    read_cuts.py --adapter-list ${adapter_list} --sample-reads 100000 --out ${sample_id}_cuts.tsv *_fastqc_data.txt
-    """
 }
