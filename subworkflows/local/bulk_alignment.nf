@@ -94,13 +94,15 @@ workflow BULK_ALIGNMENT {
             GENERATE_RG_HEADER.out.header
         )
 
-        // Step 6: sort and fixmate, per group
+        // Step 6: sort, fixmate and the score filter, per group
         SAMTOOLS_SORT_FIXMATE(BWA_MEM_BULK.out)
+        filter_counts = SAMTOOLS_SORT_FIXMATE.out.counts
+            .collectFile(name: 'filter_counts.tsv', keepHeader: true, skip: 1, sort: { f -> f.name }, storeDir: params.output_dir)
 
         // Step 7: duplicate marking per group, memory from the group's reads, then one merge
         group_reads_ch = groups_ch.map { _w, g, n -> [g, n] }.unique()
         SAMTOOLS_MARKDUP_BARCODE(
-            SAMTOOLS_SORT_FIXMATE.out
+            SAMTOOLS_SORT_FIXMATE.out.bam
                 .map { sid, g, bam -> [g, sid, bam] }
                 .join(group_reads_ch)
                 .map { g, sid, bam, n -> [sid, g, n, bam] }
@@ -116,4 +118,5 @@ workflow BULK_ALIGNMENT {
         per_cell_metrics = EXTRACT_PER_CELL_METRICS.out.metrics
         fastp_reports = FASTP.out.reports
         bad_lanes = bad_lanes
+        filter_counts = filter_counts
 }
