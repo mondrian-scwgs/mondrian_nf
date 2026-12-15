@@ -1,9 +1,12 @@
 // Step 2: two readings of the plate from 1,000 reads per well.
-// No threshold acts on them; they go to the report.
+// No threshold acts on them; they go to the report. A step that fails twice is skipped,
+// so a missing report never stops the plate.
 
 // 500 read pairs of one well. -2 keeps only the picked indices in memory.
 process READINGS_SAMPLE {
     tag "$cell_id"
+    errorStrategy { task.attempt == 1 ? 'retry' : 'ignore' }
+    maxRetries 1
     label 'process_low'
 
     input:
@@ -40,6 +43,8 @@ process READINGS_SAMPLE {
 // Kraken2 on the joined sample of all wells; Standard-8 loads 8 GB.
 process KRAKEN2_SAMPLE {
     tag "$sample_id"
+    errorStrategy { task.attempt == 1 ? 'retry' : 'ignore' }
+    maxRetries 1
     cpus 4
     memory { 16.GB * task.attempt }
     time 2.h
@@ -71,6 +76,8 @@ process KRAKEN2_SAMPLE {
 // Reference share (BWA, weighted by well) and contaminant share (Kraken2, outside Chordata).
 process PLATE_READINGS {
     tag "$sample_id"
+    errorStrategy { task.attempt == 1 ? 'retry' : 'ignore' }
+    maxRetries 1
     label 'process_medium'
 
     input:
