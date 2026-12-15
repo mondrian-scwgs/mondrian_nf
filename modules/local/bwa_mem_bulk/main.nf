@@ -24,4 +24,9 @@ process BWA_MEM_BULK {
         ${trimmed_r2} \
         > ${sample_id}_chunk${chunk_id}_aligned.sam
     """
+
+    stub:
+    """
+    touch ${sample_id}_chunk${chunk_id}_aligned.sam
+    """
 }

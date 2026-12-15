@@ -18,4 +18,10 @@ process ADD_CB_TO_FASTQ {
         --cell_id ${cell_id} \
         --rg_id ${readgroup_id}
     """
+
+    stub:
+    """
+    echo | gzip > ${cell_id}_${readgroup_id}_R1.tagged.fastq.gz
+    echo | gzip > ${cell_id}_${readgroup_id}_R2.tagged.fastq.gz
+    """
 }
