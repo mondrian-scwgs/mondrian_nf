@@ -1,5 +1,6 @@
 nextflow.enable.dsl=2
 
+include { CHECK_LANES } from '../../modules/local/check_lanes'
 include { ADD_CB_TO_FASTQ } from '../../modules/local/add_cb_to_fastq'
 include { SPLIT_CONCAT_FASTQS } from '../../modules/local/split_concat_fastqs'
 include { FASTP } from '../../modules/local/fastp'
@@ -22,11 +23,33 @@ workflow BULK_ALIGNMENT {
 
     main:
 
+        def lane_header = "cell_id\treadgroup_id\tstatus\treads_r1\treads_r2\treason\n"
+
         // Step 0: Generate @RG header lines from samplesheet
         GENERATE_RG_HEADER(samplesheet, sample_id)
 
-        // Step 1: Add CB and RG tags to each cell's FASTQs (parallel per cell)
-        ADD_CB_TO_FASTQ(fastqs_ch)
+        // Step 1: check every lane. A bad lane is named in bad_lanes.tsv and left out; the run goes on.
+        CHECK_LANES(fastqs_ch)
+        checked = CHECK_LANES.out.checked
+            .map { c, rg, tsv -> [c, rg, tsv.text.split('\t', -1)[2].trim(), tsv.text] }
+
+        // toSortedList emits [] when the channel is empty, so both tables always exist.
+        lane_rows = checked.map { _c, _rg, _status, row -> row }.toSortedList()
+        lane_check = lane_rows
+            .map { rows -> lane_header + rows.join('') }
+            .collectFile(name: 'lane_check.tsv', storeDir: params.output_dir)
+        bad_lanes = checked.filter { lane -> lane[2] != 'ok' }.map { lane -> lane[3] }.toSortedList()
+            .map { rows -> lane_header + rows.join('') }
+            .collectFile(name: 'bad_lanes.tsv', storeDir: params.output_dir)
+
+        // The original lane files, not copies passed through CHECK_LANES
+        ok_lanes = fastqs_ch.join(
+            checked.filter { lane -> lane[2] == 'ok' }.map { c, rg, _status, _row -> [c, rg] },
+            by: [0, 1]
+        )
+
+        // Add CB and RG tags to each cell's FASTQs (parallel per cell)
+        ADD_CB_TO_FASTQ(ok_lanes)
 
         // Step 2: Collect tagged FASTQs, concatenate in sorted order, and split into chunks
         // Chunking allows all downstream steps (fastp, bwa, sort/fixmate)
@@ -80,4 +103,5 @@ workflow BULK_ALIGNMENT {
         markdup_metrics = SAMTOOLS_MARKDUP_BARCODE.out.metrics
         per_cell_metrics = EXTRACT_PER_CELL_METRICS.out.metrics
         fastp_reports = FASTP.out.reports
+        bad_lanes = bad_lanes
 }
