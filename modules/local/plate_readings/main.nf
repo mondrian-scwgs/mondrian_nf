@@ -91,7 +91,7 @@ process PLATE_READINGS {
     path(kraken_report)
 
     output:
-    path("plate_readings.tsv"), emit: readings
+    path("${sample_id}_plate_readings.tsv"), emit: readings
 
     script:
     """
@@ -100,12 +100,12 @@ process PLATE_READINGS {
     cat \$(printf '%s\\n' ${sample_r2} | LC_ALL=C sort) > all_R2.fq.gz
     bwa mem -C -M -K 80000000 -t ${task.cpus} ${reference} all_R1.fq.gz all_R2.fq.gz \\
         | plate_readings.py --lane-check ${lane_check} --kraken-report ${kraken_report} \\
-            --reference-name '${reference_name}' --output plate_readings.tsv
+            --reference-name '${reference_name}' --output ${sample_id}_plate_readings.tsv
     rm all_R1.fq.gz all_R2.fq.gz
     """
 
     stub:
     """
-    printf 'reading\\tname\\tvalue\\nsample_pairs\\t\\t1000\\nreference_share_pct\\t%s\\t99.00\\ncontaminant_share_pct\\toutside Chordata\\t0.00\\n' '${reference_name}' > plate_readings.tsv
+    printf 'reading\\tname\\tvalue\\nsample_pairs\\t\\t1000\\nreference_share_pct\\t%s\\t99.00\\ncontaminant_share_pct\\toutside Chordata\\t0.00\\n' '${reference_name}' > ${sample_id}_plate_readings.tsv
     """
 }

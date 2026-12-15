@@ -11,18 +11,18 @@ process GROUP_WELLS {
     val(reads_per_group)   // reads, not pairs: 10000000 = 5 million read pairs
 
     output:
-    path("groups.tsv"), emit: groups   // well, reads, group (0000...), group_reads
+    path("${sample_id}_groups.tsv"), emit: groups   // well, reads, group (0000...), group_reads
 
     script:
     """
-    group_wells.py --lane-check ${lane_check} --reads-per-group ${reads_per_group} --out groups.tsv
+    group_wells.py --lane-check ${lane_check} --reads-per-group ${reads_per_group} --out ${sample_id}_groups.tsv
     """
 
     stub:
     """
     # A stub lane_check from upstream may hold no ok lane; give Wire one group then.
-    group_wells.py --lane-check ${lane_check} --reads-per-group ${reads_per_group} --out groups.tsv \\
-        || printf 'well\\treads\\tgroup\\tgroup_reads\\nstub\\t2\\t0000\\t2\\n' > groups.tsv
+    group_wells.py --lane-check ${lane_check} --reads-per-group ${reads_per_group} --out ${sample_id}_groups.tsv \\
+        || printf 'well\\treads\\tgroup\\tgroup_reads\\nstub\\t2\\t0000\\t2\\n' > ${sample_id}_groups.tsv
     """
 }
 

@@ -35,7 +35,7 @@ workflow BULK_ALIGNMENT {
         // Step 0: @RG header lines from the samplesheet
         GENERATE_RG_HEADER(samplesheet, sample_id)
 
-        // Step 1: check every lane. A bad lane is named in bad_lanes.tsv and left out; the run goes on.
+        // Step 1: check every lane. A bad lane is named in the bad_lanes table and left out; the run goes on.
         CHECK_LANES(fastqs_ch)
         checked = CHECK_LANES.out.checked
             .map { c, rg, tsv -> [c, rg, tsv.text.split('\t', -1)[2].trim(), tsv.text] }
@@ -44,10 +44,10 @@ workflow BULK_ALIGNMENT {
         lane_rows = checked.map { _c, _rg, _status, row -> row }.toSortedList()
         lane_check = lane_rows
             .map { rows -> lane_header + rows.join('') }
-            .collectFile(name: 'lane_check.tsv', storeDir: params.output_dir)
+            .collectFile(name: "${sample_id}_lane_check.tsv", storeDir: params.output_dir)
         bad_lanes = checked.filter { lane -> lane[2] != 'ok' }.map { lane -> lane[3] }.toSortedList()
             .map { rows -> lane_header + rows.join('') }
-            .collectFile(name: 'bad_lanes.tsv', storeDir: params.output_dir)
+            .collectFile(name: "${sample_id}_bad_lanes.tsv", storeDir: params.output_dir)
 
         // The original lane files, not copies passed through CHECK_LANES
         ok_lanes = fastqs_ch.join(
@@ -115,7 +115,7 @@ workflow BULK_ALIGNMENT {
         // Step 6: sort, fixmate and the score filter, per group
         SAMTOOLS_SORT_FIXMATE(BWA_MEM_BULK.out)
         filter_counts = SAMTOOLS_SORT_FIXMATE.out.counts
-            .collectFile(name: 'filter_counts.tsv', keepHeader: true, skip: 1, sort: { f -> f.name }, storeDir: params.output_dir)
+            .collectFile(name: "${sample_id}_filter_counts.tsv", keepHeader: true, skip: 1, sort: { f -> f.name }, storeDir: params.output_dir)
 
         // Step 7: duplicate marking per group, memory from the group's reads, then one merge
         group_reads_ch = groups_ch.map { _w, g, n -> [g, n] }.unique()

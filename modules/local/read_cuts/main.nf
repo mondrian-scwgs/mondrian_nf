@@ -8,16 +8,16 @@ process READ_CUTS {
     path(adapter_list)
 
     output:
-    path("cuts.tsv"), emit: cuts
+    path("${sample_id}_cuts.tsv"), emit: cuts
 
     script:
     // The cut and adapter rule lives only in bin/read_cuts.py.
     """
-    read_cuts.py --adapter-list ${adapter_list} --sample-reads 100000 --out cuts.tsv *_fastqc_data.txt
+    read_cuts.py --adapter-list ${adapter_list} --sample-reads 100000 --out ${sample_id}_cuts.tsv *_fastqc_data.txt
     """
 
     stub:
     """
-    read_cuts.py --adapter-list ${adapter_list} --sample-reads 100000 --out cuts.tsv *_fastqc_data.txt
+    read_cuts.py --adapter-list ${adapter_list} --sample-reads 100000 --out ${sample_id}_cuts.tsv *_fastqc_data.txt
     """
 }
