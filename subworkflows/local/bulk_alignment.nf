@@ -4,6 +4,7 @@ nextflow.enable.dsl=2
 
 include { CHECK_LANES } from '../../modules/local/check_lanes'
 include { ADD_CB_TO_FASTQ } from '../../modules/local/add_cb_to_fastq'
+include { READINGS_SAMPLE; KRAKEN2_SAMPLE; PLATE_READINGS } from '../../modules/local/plate_readings'
 include { FASTQC } from '../../modules/local/fastqc'
 include { READ_CUTS } from '../../modules/local/read_cuts'
 include { FASTP } from '../../modules/local/fastp'
@@ -24,6 +25,7 @@ workflow BULK_ALIGNMENT {
         primary_reference
         primary_reference_name
         sample_id
+        kraken2_db                   // Kraken2 database directory (Standard-8)
 
     main:
 
@@ -58,6 +60,22 @@ workflow BULK_ALIGNMENT {
 
         // [cell_id, [r1 lanes], [r2 lanes]]; the modules sort lanes by name themselves
         wells_ch = ADD_CB_TO_FASTQ.out.map { c, _rg, r1, r2 -> [c, r1, r2] }.groupTuple()
+
+        // Step 2: two readings for the report. Nothing downstream waits on them.
+        READINGS_SAMPLE(wells_ch)
+        sample_r1 = READINGS_SAMPLE.out.sample.map { _c, r1, _r2 -> r1 }.collect()
+        sample_r2 = READINGS_SAMPLE.out.sample.map { _c, _r1, r2 -> r2 }.collect()
+        KRAKEN2_SAMPLE(sample_id, sample_r1, sample_r2, kraken2_db)
+        PLATE_READINGS(
+            sample_id,
+            primary_reference_name,
+            sample_r1,
+            sample_r2,
+            lane_check,
+            primary_reference,
+            bwa_indices,
+            KRAKEN2_SAMPLE.out.report
+        )
 
         // Step 3: per-well trim, with the cut read from FastQC
         FASTQC(wells_ch)
@@ -117,6 +135,7 @@ workflow BULK_ALIGNMENT {
         markdup_metrics = SAMTOOLS_MERGE_CHUNKS.out.metrics
         per_cell_metrics = EXTRACT_PER_CELL_METRICS.out.metrics
         fastp_reports = FASTP.out.reports
+        plate_readings = PLATE_READINGS.out.readings
         bad_lanes = bad_lanes
         filter_counts = filter_counts
 }
