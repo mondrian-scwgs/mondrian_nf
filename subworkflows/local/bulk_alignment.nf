@@ -7,7 +7,7 @@ include { ADD_CB_TO_FASTQ } from '../../modules/local/add_cb_to_fastq'
 include { FASTQC } from '../../modules/local/fastqc'
 include { READ_CUTS } from '../../modules/local/read_cuts'
 include { FASTP } from '../../modules/local/fastp'
-include { SPLIT_CONCAT_FASTQS } from '../../modules/local/split_concat_fastqs'
+include { GROUP_WELLS; GROUP_WELLS_FASTQ } from '../../modules/local/group_wells'
 include { BWA_MEM_BULK } from '../../modules/local/bwa_mem_bulk'
 include { SAMTOOLS_SORT_FIXMATE } from '../../modules/local/samtools_sort_fixmate'
 include { SAMTOOLS_MARKDUP_BARCODE } from '../../modules/local/samtools_markdup_barcode'
@@ -71,51 +71,48 @@ workflow BULK_ALIGNMENT {
             .map { r -> [r.well, r.L1, r.L2, r.A1, r.A2] }
         FASTP(wells_ch.join(cuts_ch, failOnMismatch: true))
 
-        // Step 4: join the trimmed wells in sorted order and split them into chunks
-        trimmed_r1 = FASTP.out.trimmed_fastqs.map { _c, r1, _r2 -> r1 }.collect()
-        trimmed_r2 = FASTP.out.trimmed_fastqs.map { _c, _r1, r2 -> r2 }.collect()
-        SPLIT_CONCAT_FASTQS(trimmed_r1, trimmed_r2, sample_id, params.reads_per_chunk ?: 5_000_000)
+        // Step 4: whole wells in name order, up to reads_per_group reads per group
+        GROUP_WELLS(sample_id, lane_check, params.reads_per_group)
+        groups_ch = GROUP_WELLS.out.groups
+            .splitCsv(header: true, sep: '\t')
+            .map { r -> [r.well, r.group, r.group_reads as long] }
+        // ponytail: groupTuple waits for every well's FASTP before the first group starts;
+        // give it groupKey(group, wells in group) if that wait shows in run time.
+        GROUP_WELLS_FASTQ(
+            groups_ch.join(FASTP.out.trimmed_fastqs, failOnMismatch: true)
+                .map { _w, g, _n, r1, r2 -> [g, r1, r2] }
+                .groupTuple()
+                .map { g, r1s, r2s -> [sample_id, g, r1s, r2s] }
+        )
 
-        // Reshape the glob outputs into one channel item per chunk: tuple(sample_id, chunk_id, r1, r2)
-        chunks_ch = SPLIT_CONCAT_FASTQS.out.chunks
-            .flatMap { sid, r1_list, r2_list ->
-                def r1s = (r1_list instanceof List ? r1_list : [r1_list]).sort { it.name }
-                def r2s = (r2_list instanceof List ? r2_list : [r2_list]).sort { it.name }
-                [r1s, r2s].transpose().collect { pair ->
-                    def matcher = (pair[0].name =~ /_R1_chunk(\d+)/)
-                    def chunk_id = matcher ? matcher[0][1] : '0001'
-                    [sid, chunk_id, pair[0], pair[1]]
-                }
-            }
-
-        // Step 5: BWA per chunk
+        // Step 5: BWA, unchanged
         BWA_MEM_BULK(
-            chunks_ch,
+            GROUP_WELLS_FASTQ.out.fastqs,
             primary_reference,
             file(primary_reference + '.fai'),
             bwa_indices,
             GENERATE_RG_HEADER.out.header
         )
 
-        // Sort and prepare for duplicate marking, per chunk
+        // Step 6: sort and fixmate, per group
         SAMTOOLS_SORT_FIXMATE(BWA_MEM_BULK.out)
 
-        // Step 6: Merge all coordinate-sorted chunk BAMs per sample before markdup
-        // markdup must see all reads for a sample to correctly identify duplicates
-        merged_bam_ch = SAMTOOLS_SORT_FIXMATE.out
-            .map { sid, chunk_id, bam -> [sid, bam] }
-            .groupTuple()
-        SAMTOOLS_MERGE_CHUNKS(merged_bam_ch)
+        // Step 7: duplicate marking per group, memory from the group's reads, then one merge
+        group_reads_ch = groups_ch.map { _w, g, n -> [g, n] }.unique()
+        SAMTOOLS_MARKDUP_BARCODE(
+            SAMTOOLS_SORT_FIXMATE.out
+                .map { sid, g, bam -> [g, sid, bam] }
+                .join(group_reads_ch)
+                .map { g, sid, bam, n -> [sid, g, n, bam] }
+        )
+        SAMTOOLS_MERGE_CHUNKS(SAMTOOLS_MARKDUP_BARCODE.out.marked.groupTuple())
 
-        // Step 7: Mark duplicates with barcode awareness on the full merged BAM
-        SAMTOOLS_MARKDUP_BARCODE(SAMTOOLS_MERGE_CHUNKS.out)
-
-        // Step 8: Extract per-cell metrics from the merged BAM
-        EXTRACT_PER_CELL_METRICS(SAMTOOLS_MARKDUP_BARCODE.out.bam, samplesheet)
+        // Per-cell metrics from the plate BAM
+        EXTRACT_PER_CELL_METRICS(SAMTOOLS_MERGE_CHUNKS.out.bam, samplesheet)
 
     emit:
-        bam = SAMTOOLS_MARKDUP_BARCODE.out.bam
-        markdup_metrics = SAMTOOLS_MARKDUP_BARCODE.out.metrics
+        bam = SAMTOOLS_MERGE_CHUNKS.out.bam
+        markdup_metrics = SAMTOOLS_MERGE_CHUNKS.out.metrics
         per_cell_metrics = EXTRACT_PER_CELL_METRICS.out.metrics
         fastp_reports = FASTP.out.reports
         bad_lanes = bad_lanes
