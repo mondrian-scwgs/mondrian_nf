@@ -17,4 +17,10 @@ process EXTRACT_PER_CELL_METRICS {
         --samplesheet ${samplesheet} \
         --output ${sample_id}_per_cell_metrics.csv.gz
     """
+
+    stub:
+    """
+    echo | gzip > ${sample_id}_per_cell_metrics.csv.gz
+    touch ${sample_id}_per_cell_metrics.csv.gz.yaml
+    """
 }

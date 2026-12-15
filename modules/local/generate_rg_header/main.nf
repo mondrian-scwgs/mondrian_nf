@@ -15,4 +15,9 @@ process GENERATE_RG_HEADER {
         --samplesheet ${samplesheet} \
         --output ${sample_id}_rg_header.txt
     """
+
+    stub:
+    """
+    printf '@RG\\tID:stub\\n' > ${sample_id}_rg_header.txt
+    """
 }
