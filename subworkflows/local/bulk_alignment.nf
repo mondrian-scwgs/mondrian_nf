@@ -1,13 +1,17 @@
 nextflow.enable.dsl=2
 
+// Bulk alignment that survives a failed plate. The modules refer to the step numbers below.
+
 include { CHECK_LANES } from '../../modules/local/check_lanes'
 include { ADD_CB_TO_FASTQ } from '../../modules/local/add_cb_to_fastq'
-include { SPLIT_CONCAT_FASTQS } from '../../modules/local/split_concat_fastqs'
+include { FASTQC } from '../../modules/local/fastqc'
+include { READ_CUTS } from '../../modules/local/read_cuts'
 include { FASTP } from '../../modules/local/fastp'
+include { SPLIT_CONCAT_FASTQS } from '../../modules/local/split_concat_fastqs'
 include { BWA_MEM_BULK } from '../../modules/local/bwa_mem_bulk'
 include { SAMTOOLS_SORT_FIXMATE } from '../../modules/local/samtools_sort_fixmate'
-include { SAMTOOLS_MERGE_CHUNKS } from '../../modules/local/samtools_merge_chunks'
 include { SAMTOOLS_MARKDUP_BARCODE } from '../../modules/local/samtools_markdup_barcode'
+include { SAMTOOLS_MERGE_CHUNKS } from '../../modules/local/samtools_merge_chunks'
 include { EXTRACT_PER_CELL_METRICS } from '../../modules/local/extract_per_cell_metrics'
 include { GENERATE_RG_HEADER } from '../../modules/local/generate_rg_header'
 
@@ -24,8 +28,9 @@ workflow BULK_ALIGNMENT {
     main:
 
         def lane_header = "cell_id\treadgroup_id\tstatus\treads_r1\treads_r2\treason\n"
+        def bwa_indices = BwaUtils.getBwaIndices(primary_reference).collect { f -> file(f) }
 
-        // Step 0: Generate @RG header lines from samplesheet
+        // Step 0: @RG header lines from the samplesheet
         GENERATE_RG_HEADER(samplesheet, sample_id)
 
         // Step 1: check every lane. A bad lane is named in bad_lanes.tsv and left out; the run goes on.
@@ -48,15 +53,28 @@ workflow BULK_ALIGNMENT {
             by: [0, 1]
         )
 
-        // Add CB and RG tags to each cell's FASTQs (parallel per cell)
+        // CB and RG tags per lane
         ADD_CB_TO_FASTQ(ok_lanes)
 
-        // Step 2: Collect tagged FASTQs, concatenate in sorted order, and split into chunks
-        // Chunking allows all downstream steps (fastp, bwa, sort/fixmate)
-        // to run in parallel. reads_per_chunk defaults to 5M read pairs if not set.
-        tagged_r1 = ADD_CB_TO_FASTQ.out.map { cell_id, rg_id, r1, r2 -> r1 }.collect()
-        tagged_r2 = ADD_CB_TO_FASTQ.out.map { cell_id, rg_id, r1, r2 -> r2 }.collect()
-        SPLIT_CONCAT_FASTQS(tagged_r1, tagged_r2, sample_id, params.reads_per_chunk ?: 5_000_000)
+        // [cell_id, [r1 lanes], [r2 lanes]]; the modules sort lanes by name themselves
+        wells_ch = ADD_CB_TO_FASTQ.out.map { c, _rg, r1, r2 -> [c, r1, r2] }.groupTuple()
+
+        // Step 3: per-well trim, with the cut read from FastQC
+        FASTQC(wells_ch)
+        READ_CUTS(
+            sample_id,
+            FASTQC.out.data.flatMap { _c, r1, r2 -> [r1, r2] }.collect(),
+            FASTQC.out.adapter_list.first()
+        )
+        cuts_ch = READ_CUTS.out.cuts
+            .splitCsv(header: true, sep: '\t')
+            .map { r -> [r.well, r.L1, r.L2, r.A1, r.A2] }
+        FASTP(wells_ch.join(cuts_ch, failOnMismatch: true))
+
+        // Step 4: join the trimmed wells in sorted order and split them into chunks
+        trimmed_r1 = FASTP.out.trimmed_fastqs.map { _c, r1, _r2 -> r1 }.collect()
+        trimmed_r2 = FASTP.out.trimmed_fastqs.map { _c, _r1, r2 -> r2 }.collect()
+        SPLIT_CONCAT_FASTQS(trimmed_r1, trimmed_r2, sample_id, params.reads_per_chunk ?: 5_000_000)
 
         // Reshape the glob outputs into one channel item per chunk: tuple(sample_id, chunk_id, r1, r2)
         chunks_ch = SPLIT_CONCAT_FASTQS.out.chunks
@@ -70,19 +88,16 @@ workflow BULK_ALIGNMENT {
                 }
             }
 
-        // Step 3: Adapter trimming per chunk
-        FASTP(chunks_ch)
-
-        // Step 4: BWA alignment per chunk with -C flag to preserve CB/RG tags and -H for @RG header
+        // Step 5: BWA per chunk
         BWA_MEM_BULK(
-            FASTP.out.trimmed_fastqs,
+            chunks_ch,
             primary_reference,
             file(primary_reference + '.fai'),
-            BwaUtils.getBwaIndices(primary_reference).collect { file(it) },
+            bwa_indices,
             GENERATE_RG_HEADER.out.header
         )
 
-        // Step 5: Sort and prepare for duplicate marking (fixmate) per chunk
+        // Sort and prepare for duplicate marking, per chunk
         SAMTOOLS_SORT_FIXMATE(BWA_MEM_BULK.out)
 
         // Step 6: Merge all coordinate-sorted chunk BAMs per sample before markdup
